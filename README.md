@@ -4,6 +4,51 @@ Run **Claude Code in a Cloudflare Container** and use it from any phone or
 desktop browser via [relay-tty](https://github.com/ddrscott/relay-tty). Close
 the laptop, board the plane — the session keeps running in the cloud.
 
+## Who this is for
+
+**You have one laptop, and it travels with you.** No desktop at home running
+24/7, no homelab, no VPS you babysit. When the laptop goes in the bag, every
+Claude Code session dies with it.
+
+That's the gap this fills. [relay-tty](https://github.com/ddrscott/relay-tty)
+already solves *watching* your agents from your phone — but the sessions
+still live on your machine. Your machine has to stay awake, online, and out
+of the bag. Fine for a desktop; useless in seat 23C.
+
+## The problem, concretely
+
+You kick off a long refactor at the gate. Boarding starts. Your options today:
+
+- **Leave the laptop open in the bag** — dies at the TSA-mandated sleep, or
+  the battery does.
+- **Tether and hope** — the session drops the moment the lid closes anyway.
+- **Just lose the work** — kill the session, redo it on landing. Claude
+  spends 40 minutes rediscovering context you already paid for.
+
+None of these are real options. The session needs to live somewhere that
+isn't your laptop — without you renting, patching, and securing a server to
+get it.
+
+## What this does
+
+`relay-tty-cc` puts the session in a **Cloudflare Container**: a disposable
+cloud machine that boots in seconds, exists only while a session is running,
+and costs a few cents an hour *only while awake*.
+
+- **Spawn from anywhere** — one `curl` from your phone boots a container,
+  clones your repo, and starts Claude Code on a task.
+- **Watch and steer from anywhere** — the container runs relay-tty's tunnel,
+  so the session is a bookmarkable URL with a real interactive terminal.
+  Approve a prompt from the plane wifi, type `y`, put the phone away.
+- **It cleans up after itself** — when Claude finishes (or your lease
+  expires), the container stops and the meter stops with it. Work leaves via
+  `git push`; the machine is cattle, not a pet.
+- **Your Claude subscription, not API billing** — the container authenticates
+  with a `claude setup-token` credential, so sessions bill your existing
+  Max/Pro plan.
+
+The mental model: **your laptop becomes the remote control, not the host.**
+
 ```
 Phone / Desktop browser
         │
@@ -25,6 +70,11 @@ The terminal traffic never touches this Worker — relay-tty's tunnel is
 outbound-only, which is exactly the connectivity model containers have. The
 Worker only manages lifecycle: boot a container, keep it alive while a
 session is running, kill it when the lease expires.
+
+**One deploy per person.** The container carries *your* Claude credential and
+*your* git token, so this is personal infrastructure — each person deploys it
+to their own (free-tier-friendly) Cloudflare account. It is not a hosted
+multi-tenant service, on purpose.
 
 ## Setup
 
