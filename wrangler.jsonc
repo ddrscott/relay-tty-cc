@@ -1,0 +1,24 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "relay-tty-cc",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-07-28",
+  "containers": [
+    {
+      "class_name": "RelayCC",
+      "image": "./Dockerfile",
+      // standard-1 = 1/2 vCPU, 4 GiB, 8 GB disk. Claude Code's Node heap
+      // needs the memory (basic's 1 GiB is too tight once a real repo +
+      // toolchain is in play). Bump to standard-3 for heavy build workloads.
+      "instance_type": "standard-1",
+      // One instance per named session slot. Raise deliberately — every
+      // awake instance bills memory-hours.
+      "max_instances": 5
+    }
+  ],
+  "durable_objects": {
+    "bindings": [{ "name": "RELAY_CC", "class_name": "RelayCC" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RelayCC"] }],
+  "observability": { "enabled": true }
+}

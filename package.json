@@ -1,0 +1,19 @@
+{
+  "name": "relay-tty-cc",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Run Claude Code in a Cloudflare Container, reachable from any phone or desktop via relay-tty",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "check": "tsc --noEmit",
+    "postinstall": "wrangler types"
+  },
+  "dependencies": {
+    "@cloudflare/containers": "^0.0.28"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.0",
+    "wrangler": "^4.0.0"
+  }
+}

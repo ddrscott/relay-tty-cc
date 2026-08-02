@@ -1,0 +1,28 @@
+# Copy to .dev.vars for local dev; set as real secrets for production:
+#   wrangler secret put <NAME>
+
+# Bearer token guarding the Worker's control routes. Generate:
+#   openssl rand -hex 32
+CONTROL_TOKEN="change-me"
+
+# Claude Max subscription auth for Claude Code inside the container.
+# Generate on a machine where you're logged in:  claude setup-token
+# NEVER use an ANTHROPIC_API_KEY here — that bills pay-per-token.
+CLAUDE_CODE_OAUTH_TOKEN="sk-ant-oat01-..."
+
+# relay-tty auth secret. The Worker mints keepalive/sign-in JWTs with it and
+# the container's relay server verifies them — same value on both sides.
+#   openssl rand -base64 32
+JWT_SECRET="change-me"
+
+# OPTIONAL: stable tunnel identity for the "main" instance. Run
+# `relay server start --tunnel` once anywhere, then paste the content of
+# ~/.config/relay-tty/tunnel.json here as one line.
+# RELAY_TUNNEL_JSON={"api_key":"rly_...","slug":"...","url":"https://....relaytty.com","jwt_secret":"..."}
+
+# OPTIONAL: GitHub token for cloning private repos + pushing results.
+# GIT_TOKEN="github_pat_..."
+
+# OPTIONAL: Discord webhook — the container posts its URL + a tap-to-sign-in
+# link on boot (this is how you discover ad-hoc instance URLs).
+# DISCORD_WEBHOOK="https://discord.com/api/webhooks/..."

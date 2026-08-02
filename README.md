@@ -1,0 +1,140 @@
+# relay-tty-cc
+
+Run **Claude Code in a Cloudflare Container** and use it from any phone or
+desktop browser via [relay-tty](https://github.com/ddrscott/relay-tty). Close
+the laptop, board the plane — the session keeps running in the cloud.
+
+```
+Phone / Desktop browser
+        │
+        ▼
+https://<slug>.relaytty.com        (relay-tty's existing edge)
+        ▲  outbound WS tunnel
+        │
+┌───────┴──────────────────────────────┐
+│ Cloudflare Container (Durable Object)│
+│   relay server start --tunnel        │
+│   relay --detach claude ...          │
+│   relay --detach bash                │
+└──────────────────────────────────────┘
+        ▲
+Worker control API: /spawn /stop /extend /status
+```
+
+The terminal traffic never touches this Worker — relay-tty's tunnel is
+outbound-only, which is exactly the connectivity model containers have. The
+Worker only manages lifecycle: boot a container, keep it alive while a
+session is running, kill it when the lease expires.
+
+## Setup
+
+### 1. Secrets
+
+```bash
+cp .dev.vars.example .dev.vars     # fill in for local dev
+npm install                        # also generates worker-configuration.d.ts
+
+wrangler secret put CONTROL_TOKEN            # openssl rand -hex 32
+wrangler secret put CLAUDE_CODE_OAUTH_TOKEN  # from: claude setup-token
+wrangler secret put JWT_SECRET               # openssl rand -base64 32
+# optional:
+wrangler secret put RELAY_TUNNEL_JSON        # stable slug for "main" (see below)
+wrangler secret put GIT_TOKEN                # private clones + pushes
+wrangler secret put DISCORD_WEBHOOK          # boot announcements w/ sign-in link
+```
+
+**`CLAUDE_CODE_OAUTH_TOKEN` is the billing guardrail.** `claude setup-token`
+mints a long-lived token tied to a Claude subscription (Max/Pro) — the
+container authenticates with that, not an API key. The entrypoint also
+`unset ANTHROPIC_API_KEY` defensively; if that env var were present, Claude
+Code would silently bill pay-per-token.
+
+**Stable URL (optional but recommended):** run `relay server start --tunnel`
+once on any machine, copy `~/.config/relay-tty/tunnel.json` as one line into
+`RELAY_TUNNEL_JSON`. The instance named `main` then always comes back at the
+same `https://<slug>.relaytty.com` — bookmark it once. A tunnel identity can
+only live in one container at a time, so other named instances provision
+fresh slugs and announce them via the Discord webhook (and container logs).
+
+### 2. Deploy
+
+```bash
+npm run deploy     # needs local Docker running — builds + pushes the image
+```
+
+## Usage
+
+```bash
+export CC=https://relay-tty-cc.<your-subdomain>.workers.dev
+export TOKEN=<CONTROL_TOKEN>
+
+# Boot the main instance with a repo and a task
+curl -X POST $CC/spawn -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"repo": "https://github.com/you/project", "task": "fix the failing tests"}'
+# → { "url": "https://<slug>.relaytty.com", "authUrl": "…/api/auth/callback?token=…", … }
+
+# Open authUrl on your phone once — it sets a 30-day cookie. Then just use
+# the bookmarked URL: full session dashboard, tap into claude, type, done.
+
+# A second, ad-hoc instance (fresh slug, announced on Discord):
+curl -X POST $CC/spawn -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"name": "sidequest", "repo": "https://github.com/you/other", "task": "…"}'
+
+curl "$CC/status?name=main" -H "Authorization: Bearer $TOKEN"
+curl -X POST $CC/extend -H "Authorization: Bearer $TOKEN" -d '{"leaseHours": 12}'
+curl -X POST $CC/stop   -H "Authorization: Bearer $TOKEN" -d '{"name": "sidequest"}'
+```
+
+Omit `task` for an interactive Claude session you drive entirely from the
+browser. Every instance also gets a detached `bash` session for poking around.
+
+## Lifecycle & cost model
+
+Awake time is the entire bill (`standard-1` ≈ a few cents/hour), so the
+container dies on its own — two conditions, both must hold to stay up:
+
+1. **Lease** — 8h by default (`leaseHours` on spawn, `/extend` to renew,
+   48h max). Hard ceiling; an abandoned interactive shell can't run forever.
+2. **Activity** — every 20 min of tunnel silence-from-the-Worker's-view, the
+   Durable Object polls the relay server's `/api/sessions` (authenticated
+   with a minted relay JWT). Any `running` session → stays alive. All
+   exited → container stops.
+
+Because a plain `bash` session always counts as `running`, the lease is what
+actually ends an idle interactive instance. Task-style runs end sooner: when
+claude exits, the next activity check finds nothing running and stops.
+
+## The disk is ephemeral
+
+Everything in the container dies with it. Work must leave via `git push`
+before the lease ends — that's what `GIT_TOKEN` is for. There is no session
+resumption (`~/.claude` state is lost too). Treat instances as disposable:
+spawn, work, push, die.
+
+## Security notes
+
+- The tunnel URL is public; `JWT_SECRET` auth is **mandatory** here (unlike
+  relay-tty on a laptop, there is no trusted-localhost user — every viewer
+  is remote). Rotate `JWT_SECRET` to revoke all sessions/cookies.
+- Claude runs with `--dangerously-skip-permissions` inside the container —
+  that's the point (nobody's there to approve), and the blast radius is a
+  disposable container with only the injected secrets in it. Scope
+  `GIT_TOKEN` to the repos you actually spawn.
+- The Worker control API is guarded by `CONTROL_TOKEN` (constant-time
+  compare). Anyone with it can boot containers that hold your Claude token —
+  treat it like a password.
+- Claude Code refuses `--dangerously-skip-permissions` as root, so the image
+  runs as user `dev`.
+
+## Development
+
+```bash
+npm run check      # typecheck
+npm run dev        # wrangler dev (containers need local Docker)
+npx wrangler deploy --dry-run   # validate config + build image without deploying
+```
+
+Instance size is `standard-1` (½ vCPU, 4 GiB, 8 GB disk) in `wrangler.jsonc`;
+bump to `standard-3` for heavy build workloads.
