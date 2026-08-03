@@ -134,6 +134,17 @@ curl -X POST $CC/spawn -H "Authorization: Bearer $TOKEN" \
 # Open authUrl on your phone once — it sets a 30-day cookie. Then just use
 # the bookmarked URL: full session dashboard, tap into claude, type, done.
 
+# The simplest road workflow: interactive Claude Code on a repo, with the
+# connection URL delivered to Discord. With the DISCORD_WEBHOOK secret set,
+# every boot posts the session URL + a tap-to-sign-in link to your channel —
+# no need to capture the curl response:
+curl -X POST $CC/spawn -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"repo": "https://github.com/ddrscott/relay-tty-cc"}'
+# Discord:
+#   relay-tty-cc up: https://<slug>.relaytty.com
+#   Tap to sign in: https://<slug>.relaytty.com/api/auth/callback?token=…
+
 # A second, ad-hoc instance (fresh slug, announced on Discord):
 curl -X POST $CC/spawn -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' \
