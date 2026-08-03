@@ -25,22 +25,68 @@ if [ -n "${RELAY_TUNNEL_JSON:-}" ]; then
   printf '%s' "$RELAY_TUNNEL_JSON" > "$CONFIG_DIR/tunnel.json"
 fi
 
+# Git auth: a credential helper instead of splicing the token into the clone
+# URL — every git operation (the boot clone below, but also interactive
+# clones and pushes from any session) picks it up, and the token stays out
+# of `git remote -v`.
+git config --global user.email "relay-tty-cc@container"
+git config --global user.name "relay-tty-cc"
+if [ -n "${GIT_TOKEN:-}" ]; then
+  printf 'https://x-access-token:%s@github.com\n' "$GIT_TOKEN" > "$HOME/.git-credentials"
+  chmod 600 "$HOME/.git-credentials"
+  git config --global credential.helper store
+fi
+
 # Workspace: clone the target repo if given. Disk is ephemeral — work must
 # leave via `git push` before the container sleeps.
 WORKDIR="$HOME/work"
 mkdir -p "$WORKDIR"
 if [ -n "${GIT_REPO:-}" ]; then
-  clone_url="$GIT_REPO"
-  if [ -n "${GIT_TOKEN:-}" ]; then
-    clone_url=$(printf '%s' "$GIT_REPO" | sed "s#^https://#https://x-access-token:${GIT_TOKEN}@#")
-  fi
-  if git clone --depth 1 "$clone_url" "$WORKDIR/repo"; then
+  if git clone --depth 1 "$GIT_REPO" "$WORKDIR/repo"; then
     WORKDIR="$WORKDIR/repo"
-    # Keep the token usable for pushes but out of `git remote -v` casual view.
-    ( cd "$WORKDIR" && git config user.email "relay-tty-cc@container" && git config user.name "relay-tty-cc" )
   else
     echo "[entrypoint] git clone failed — continuing with empty workspace" >&2
   fi
+fi
+
+# Make the interactive Claude Code TUI start straight at a working prompt.
+# The env token alone authenticates headless (-p) runs, but the TUI's
+# first-run flow on a fresh $HOME walks theme -> login -> folder trust
+# regardless — so pre-seed everything /login and onboarding would write:
+# onboarding markers + workdir trust in ~/.claude.json, and the token
+# mirrored into ~/.claude/.credentials.json (the file the TUI checks).
+if [ ! -f "$HOME/.claude.json" ]; then
+  CLAUDE_VERSION=$(claude --version 2>/dev/null | awk '{print $1}')
+  WORKDIR="$WORKDIR" CLAUDE_VERSION="$CLAUDE_VERSION" node -e '
+    const fs = require("fs");
+    const { HOME, WORKDIR, CLAUDE_VERSION, CLAUDE_CODE_OAUTH_TOKEN } = process.env;
+    fs.writeFileSync(HOME + "/.claude.json", JSON.stringify({
+      hasCompletedOnboarding: true,
+      theme: "dark",
+      lastOnboardingVersion: CLAUDE_VERSION || "2.0.0",
+      projects: {
+        [WORKDIR]: { hasTrustDialogAccepted: true, hasCompletedProjectOnboarding: true },
+      },
+    }) + "\n");
+    fs.mkdirSync(HOME + "/.claude", { recursive: true });
+    // Suppresses the folder-trust + bypass-permissions warning dialogs,
+    // which would otherwise block unattended task-mode spawns (the bypass
+    // prompt defaults to "No, exit").
+    fs.writeFileSync(HOME + "/.claude/settings.json", JSON.stringify({
+      skipDangerousModePermissionPrompt: true,
+    }) + "\n");
+    if (CLAUDE_CODE_OAUTH_TOKEN) {
+      fs.writeFileSync(HOME + "/.claude/.credentials.json", JSON.stringify({
+        claudeAiOauth: {
+          accessToken: CLAUDE_CODE_OAUTH_TOKEN,
+          refreshToken: null,
+          expiresAt: Date.now() + 300 * 86400000,
+          scopes: ["user:inference", "user:profile"],
+          subscriptionType: "max",
+        },
+      }) + "\n", { mode: 0o600 });
+    }
+  '
 fi
 
 # Background: once the server is up, spawn the sessions and announce the URL.

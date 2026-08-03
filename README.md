@@ -89,9 +89,16 @@ wrangler secret put CLAUDE_CODE_OAUTH_TOKEN  # from: claude setup-token
 wrangler secret put JWT_SECRET               # openssl rand -base64 32
 # optional:
 wrangler secret put RELAY_TUNNEL_JSON        # stable slug for "main" (see below)
-wrangler secret put GIT_TOKEN                # private clones + pushes
+wrangler secret put GIT_TOKEN                # private clones + pushes (see below)
 wrangler secret put DISCORD_WEBHOOK          # boot announcements w/ sign-in link
 ```
+
+**`GIT_TOKEN` — private repos:** create a GitHub fine-grained PAT
+(Settings → Developer settings → Fine-grained tokens) scoped to only the
+repos you'll spawn, with **Contents: Read and write** permission. The
+entrypoint installs it as a `store` credential helper, so it covers the
+boot-time clone *and* any `git clone`/`git push` you run interactively
+inside a session. Without it, only public repos clone.
 
 **`CLAUDE_CODE_OAUTH_TOKEN` is the billing guardrail.** `claude setup-token`
 mints a long-lived token tied to a Claude subscription (Max/Pro) — the
@@ -139,6 +146,11 @@ curl -X POST $CC/stop   -H "Authorization: Bearer $TOKEN" -d '{"name": "sideques
 
 Omit `task` for an interactive Claude session you drive entirely from the
 browser. Every instance also gets a detached `bash` session for poking around.
+
+Claude Code starts straight at a working prompt — the entrypoint seeds the
+onboarding markers, workspace trust, and a credential file derived from
+`CLAUDE_CODE_OAUTH_TOKEN`, so the first-run flow (theme picker, login
+screen, folder-trust prompt) never appears.
 
 ## Lifecycle & cost model
 
