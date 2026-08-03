@@ -178,23 +178,29 @@ export class RelayCC extends Container<Env> {
   }
 
   /**
-   * Called when sleepAfter expires. Stay alive while the lease holds AND a
-   * session is still running; otherwise let the container stop (that is the
-   * entire idle bill).
+   * Called when sleepAfter expires. Stop on positive evidence only: an
+   * expired lease, or a session list that came back and shows nothing
+   * running. A failed poll is NOT evidence of idleness — fail open and let
+   * the next cycle retry; the lease is the hard backstop on cost.
    */
   override async onActivityExpired(): Promise<void> {
-    try {
-      const leaseUntil = (await this.ctx.storage.get<number>("leaseUntil")) ?? 0;
-      if (Date.now() < leaseUntil) {
-        const sessions = await this.listSessions();
-        if (sessions?.some((s) => s.status === "running")) {
-          this.renewActivityTimeout();
-          return;
-        }
-      }
-    } catch {
-      // fall through to stop
+    const leaseUntil = (await this.ctx.storage.get<number>("leaseUntil").catch(() => 0)) ?? 0;
+    if (Date.now() >= leaseUntil) {
+      console.log("activity check: lease expired, stopping");
+      await this.stop();
+      return;
     }
+    const sessions = await this.listSessions();
+    if (sessions === null) {
+      console.log("activity check: session poll failed, failing open");
+      this.renewActivityTimeout();
+      return;
+    }
+    if (sessions.some((s) => s.status === "running")) {
+      this.renewActivityTimeout();
+      return;
+    }
+    console.log("activity check: no running sessions, stopping");
     await this.stop();
   }
 }
