@@ -29,6 +29,9 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      # `wrangler types` (postinstall) derives the Env type from .dev.vars;
+      # the example file carries the same variable names with dummy values.
+      - run: cp .dev.vars.example .dev.vars
       - run: npm ci
       - run: npm run check
       - name: Deploy Worker + container image
