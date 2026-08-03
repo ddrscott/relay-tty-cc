@@ -1,0 +1,38 @@
+# Deploy the Worker + container image to Cloudflare on every push to main.
+# The GitHub runner has Docker, so this is the one place the image can be
+# built without a laptop — pushing from a phone-driven container session
+# ships to production through here.
+#
+# Required repo secrets:
+#   CLOUDFLARE_API_TOKEN   scoped token (Workers Scripts:Edit + Containers)
+#   CLOUDFLARE_ACCOUNT_ID  the target account
+#
+# Worker runtime secrets (CONTROL_TOKEN etc.) are NOT managed here — they
+# are set once via `wrangler secret put` and survive deploys untouched.
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - name: Deploy Worker + container image
+        run: npx wrangler deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
