@@ -142,6 +142,8 @@ export class RelayCC extends Container<Env> {
     state: string;
     leaseUntil: string | null;
     sessions: RelaySession[] | null;
+    url: string | null;
+    authUrl: string | null;
   }> {
     const state = await this.getState();
     const leaseUntil = (await this.ctx.storage.get<number>("leaseUntil")) ?? null;
@@ -149,11 +151,50 @@ export class RelayCC extends Container<Env> {
     if (state.status === "running" || state.status === "healthy") {
       sessions = await this.listSessions();
     }
+    // The stable-slug URL is only knowable for "main"; ad-hoc instances
+    // announce theirs via Discord.
+    let url: string | null = null;
+    let authUrl: string | null = null;
+    if (this.env.RELAY_TUNNEL_JSON && this.ctx.id.name === "main") {
+      try {
+        url = (JSON.parse(this.env.RELAY_TUNNEL_JSON) as { url?: string }).url ?? null;
+      } catch {
+        url = null;
+      }
+      if (url) {
+        const token = await mintRelayJwt(this.env.JWT_SECRET, 86_400);
+        authUrl = `${url}/api/auth/callback?token=${token}`;
+      }
+    }
     return {
       state: state.status,
       leaseUntil: leaseUntil ? new Date(leaseUntil).toISOString() : null,
       sessions,
+      url,
+      authUrl,
     };
+  }
+
+  // ---- Instance registry -------------------------------------------------
+  // The DO namespace can't be enumerated, so a reserved instance (named
+  // "-registry", unreachable via NAME_RE) keeps the list of names ever
+  // spawned. These methods never start a container.
+
+  async registryList(): Promise<string[]> {
+    return (await this.ctx.storage.get<string[]>("names")) ?? [];
+  }
+
+  async registryAdd(name: string): Promise<void> {
+    const names = (await this.ctx.storage.get<string[]>("names")) ?? [];
+    if (!names.includes(name)) {
+      names.push(name);
+      await this.ctx.storage.put("names", names);
+    }
+  }
+
+  async registryForget(name: string): Promise<void> {
+    const names = (await this.ctx.storage.get<string[]>("names")) ?? [];
+    await this.ctx.storage.put("names", names.filter((n) => n !== name));
   }
 
   /**
@@ -223,25 +264,342 @@ function json(body: unknown, status = 200): Response {
 
 const USAGE = `relay-tty-cc — Claude Code sessions in Cloudflare Containers
 
-All routes require:  Authorization: Bearer $CONTROL_TOKEN
+Web UI:  GET /  (login with CONTROL_TOKEN)
+
+API routes require:  Authorization: Bearer $CONTROL_TOKEN  (or the login cookie)
 
 POST /spawn   {"name?": "main", "repo?": "https://…", "task?": "…", "leaseHours?": 8}
 POST /stop    {"name?": "main"}
 POST /extend  {"name?": "main", "leaseHours": 8}
+POST /forget  {"name": "…"}      remove a stopped instance from the UI list
 GET  /status?name=main
+GET  /instances
 `;
+
+// Single-file control panel. Terminal aesthetic: dark, square, Signal
+// Orange accents, JetBrains Mono for data. No frameworks, no build step.
+const UI_HTML = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>relay-tty-cc</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --orange: #E85D00; --orange-hover: #D4722A;
+    --bg: #1A1A1A; --surface: #242424; --text: #E0E0E0; --muted: #888888;
+    --green: #4ADE80; --stop: #CC3333;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg); color: var(--text);
+    font-family: Inter, system-ui, sans-serif; font-size: 15px;
+    max-width: 860px; margin: 0 auto; padding: 24px 16px 64px;
+  }
+  code, .mono, input, button { font-family: "JetBrains Mono", monospace; }
+  header { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 28px; }
+  .wordmark { font-family: "JetBrains Mono", monospace; font-size: 20px; font-weight: 600; }
+  .wordmark .p { color: var(--orange); }
+  .cursor { color: var(--orange); animation: blink 1.1s step-end infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+  h2 { font-family: "JetBrains Mono", monospace; font-size: 14px; font-weight: 600;
+       letter-spacing: 0.04em; margin: 28px 0 12px; }
+  h2 .s { color: var(--orange); }
+  .box { border: 2px solid var(--orange); background: var(--bg); padding: 16px; }
+  .card { background: var(--surface); border: 1px solid #333; padding: 14px 16px; margin-bottom: 10px; }
+  .row { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .name { font-family: "JetBrains Mono", monospace; font-weight: 600; font-size: 16px; }
+  .name .d { color: var(--orange); }
+  .state { font-family: "JetBrains Mono", monospace; font-size: 12px; padding: 2px 8px; border: 1px solid; }
+  .state.up { color: var(--green); border-color: var(--green); }
+  .state.down { color: var(--muted); border-color: var(--muted); }
+  .state.wait { color: var(--orange); border-color: var(--orange); }
+  .meta { color: var(--muted); font-size: 13px; margin-top: 6px; font-family: "JetBrains Mono", monospace; }
+  .sessions { margin-top: 8px; font-family: "JetBrains Mono", monospace; font-size: 13px; }
+  .sessions .cmd::before { content: "$ "; color: var(--orange); }
+  a { color: var(--green); text-decoration: none; word-break: break-all; }
+  a:hover { text-decoration: underline; }
+  button {
+    background: none; border: 1px solid var(--muted); color: var(--text);
+    font-size: 13px; padding: 6px 14px; cursor: pointer;
+  }
+  button:hover { border-color: var(--text); }
+  button.primary { border: 2px solid var(--orange); color: var(--orange); font-weight: 600; }
+  button.primary:hover { background: var(--orange); color: var(--bg); }
+  button.danger:hover { border-color: var(--stop); color: var(--stop); }
+  .actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+  form.grid { display: grid; grid-template-columns: 110px 1fr; gap: 10px 12px; align-items: center; }
+  label { color: var(--muted); font-size: 13px; font-family: "JetBrains Mono", monospace; }
+  input {
+    width: 100%; background: var(--bg); border: 1px solid #444; color: var(--text);
+    padding: 8px 10px; font-size: 14px;
+  }
+  input:focus { outline: none; border-color: var(--orange); }
+  .hint { color: var(--muted); font-size: 13px; margin-top: 10px; }
+  .err { color: var(--stop); font-family: "JetBrains Mono", monospace; font-size: 13px; margin-top: 10px; }
+  .hidden { display: none; }
+  #toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+    background: var(--surface); border: 2px solid var(--orange); padding: 10px 18px;
+    font-family: "JetBrains Mono", monospace; font-size: 13px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="wordmark"><span class="p">$</span> relay-tty-cc<span class="cursor">_</span></div>
+  <button id="logout" class="hidden">log out</button>
+</header>
+
+<div id="login" class="hidden">
+  <h2><span class="s">//</span> LOGIN</h2>
+  <div class="box">
+    <form id="login-form" class="grid">
+      <label for="token">control token</label>
+      <input id="token" type="password" autocomplete="off" autofocus>
+      <span></span>
+      <div><button type="submit" class="primary">authenticate</button></div>
+    </form>
+    <div class="err hidden" id="login-err">invalid token</div>
+    <div class="hint">Stored as a session cookie. Gone when the browser closes, or on log out.</div>
+  </div>
+</div>
+
+<div id="app" class="hidden">
+  <h2><span class="s">//</span> INSTANCES</h2>
+  <div id="instances"></div>
+
+  <h2><span class="s">//</span> SPAWN</h2>
+  <div class="card">
+    <form id="spawn-form" class="grid">
+      <label for="s-name">name</label><input id="s-name" placeholder="main">
+      <label for="s-repo">repo</label><input id="s-repo" placeholder="https://github.com/you/project (optional)">
+      <label for="s-task">task</label><input id="s-task" placeholder="fix the failing tests (optional — omit for interactive)">
+      <label for="s-lease">lease hours</label><input id="s-lease" placeholder="8" inputmode="numeric">
+      <span></span>
+      <div><button type="submit" class="primary">spawn</button></div>
+    </form>
+    <div class="hint">Named instances other than <code>main</code> get a fresh URL, announced on Discord.</div>
+  </div>
+</div>
+
+<div id="toast" class="hidden"></div>
+
+<script>
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+
+  function api(path, opts) {
+    opts = opts || {};
+    opts.headers = { "Content-Type": "application/json" };
+    return fetch(path, opts).then(function (r) {
+      if (r.status === 401) { show("login"); throw new Error("unauthorized"); }
+      return r.json();
+    });
+  }
+
+  function show(view) {
+    $("login").classList.toggle("hidden", view !== "login");
+    $("app").classList.toggle("hidden", view !== "app");
+    $("logout").classList.toggle("hidden", view !== "app");
+  }
+
+  function toast(msg) {
+    var t = $("toast");
+    t.textContent = msg;
+    t.classList.remove("hidden");
+    setTimeout(function () { t.classList.add("hidden"); }, 4000);
+  }
+
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+
+  function stateClass(s) {
+    if (s === "running" || s === "healthy") return "up";
+    if (s === "stopped" || s === "stopping") return "down";
+    return "wait";
+  }
+
+  function card(name, st) {
+    var lease = st.leaseUntil
+      ? "lease until " + new Date(st.leaseUntil).toLocaleString()
+      : "no lease";
+    var html = '<div class="card" data-name="' + esc(name) + '">';
+    html += '<div class="row"><span class="name"><span class="d">$</span> ' + esc(name) + "</span>";
+    html += '<span class="state ' + stateClass(st.state) + '">' + esc(st.state) + "</span></div>";
+    html += '<div class="meta">' + esc(lease) + "</div>";
+    if (st.url) {
+      html += '<div class="meta">url: <a href="' + esc(st.url) + '" target="_blank" rel="noopener">' + esc(st.url) + "</a></div>";
+      if (st.authUrl) {
+        html += '<div class="meta">sign in: <a href="' + esc(st.authUrl) + '" target="_blank" rel="noopener">tap-to-sign-in link</a></div>';
+      }
+    } else if (st.state === "running" || st.state === "healthy") {
+      html += '<div class="meta">url announced on Discord</div>';
+    }
+    if (st.sessions && st.sessions.length) {
+      html += '<div class="sessions">';
+      st.sessions.forEach(function (s) {
+        html += '<div><span class="cmd">' + esc(s.command) + "</span> — " + esc(s.status) + "</div>";
+      });
+      html += "</div>";
+    }
+    html += '<div class="actions">';
+    if (st.state === "running" || st.state === "healthy") {
+      html += '<button data-act="extend">extend +8h</button>';
+      html += '<button data-act="stop" class="danger">stop</button>';
+    } else {
+      html += '<button data-act="respawn" class="primary">spawn</button>';
+      if (name !== "main") html += '<button data-act="forget" class="danger">forget</button>';
+    }
+    html += "</div></div>";
+    return html;
+  }
+
+  function refresh() {
+    api("/instances").then(function (data) {
+      return Promise.all(
+        data.names.map(function (name) {
+          return api("/status?name=" + encodeURIComponent(name)).then(function (st) {
+            return { name: name, st: st };
+          });
+        })
+      );
+    }).then(function (all) {
+      $("instances").innerHTML = all.map(function (x) { return card(x.name, x.st); }).join("") ||
+        '<div class="hint">no instances yet</div>';
+      show("app");
+    }).catch(function () {});
+  }
+
+  $("login-form").addEventListener("submit", function (e) {
+    e.preventDefault();
+    fetch("/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token: $("token").value }),
+    }).then(function (r) {
+      if (r.ok) { $("token").value = ""; $("login-err").classList.add("hidden"); refresh(); }
+      else { $("login-err").classList.remove("hidden"); }
+    });
+  });
+
+  $("logout").addEventListener("click", function () {
+    fetch("/logout", { method: "POST" }).then(function () { show("login"); });
+  });
+
+  $("spawn-form").addEventListener("submit", function (e) {
+    e.preventDefault();
+    var body = { name: $("s-name").value.trim() || "main" };
+    if ($("s-repo").value.trim()) body.repo = $("s-repo").value.trim();
+    if ($("s-task").value.trim()) body.task = $("s-task").value.trim();
+    var lease = parseFloat($("s-lease").value);
+    if (!isNaN(lease)) body.leaseHours = lease;
+    toast("spawning " + body.name + "…");
+    api("/spawn", { method: "POST", body: JSON.stringify(body) }).then(function (r) {
+      toast(r.error ? "error: " + r.error : (r.url ? "up: " + r.url : "spawned — URL arrives on Discord"));
+      refresh();
+    });
+  });
+
+  $("instances").addEventListener("click", function (e) {
+    var btn = e.target.closest("button[data-act]");
+    if (!btn) return;
+    var name = btn.closest(".card").getAttribute("data-name");
+    var act = btn.getAttribute("data-act");
+    if (act === "stop") {
+      api("/stop", { method: "POST", body: JSON.stringify({ name: name }) }).then(refresh);
+    } else if (act === "extend") {
+      api("/extend", { method: "POST", body: JSON.stringify({ name: name, leaseHours: 8 }) }).then(function () {
+        toast(name + " extended"); refresh();
+      });
+    } else if (act === "respawn") {
+      toast("spawning " + name + "…");
+      api("/spawn", { method: "POST", body: JSON.stringify({ name: name }) }).then(refresh);
+    } else if (act === "forget") {
+      api("/forget", { method: "POST", body: JSON.stringify({ name: name }) }).then(refresh);
+    }
+  });
+
+  // Try the cookie first; the 401 handler flips to the login view.
+  refresh();
+  setInterval(function () {
+    if (!$("app").classList.contains("hidden")) refresh();
+  }, 15000);
+})();
+</script>
+</body>
+</html>`;
+
+const COOKIE = "control";
+
+function cookieToken(request: Request): string {
+  const header = request.headers.get("cookie") ?? "";
+  for (const part of header.split(";")) {
+    const [k, ...v] = part.trim().split("=");
+    if (k === COOKIE) return decodeURIComponent(v.join("="));
+  }
+  return "";
+}
+
+function authorized(request: Request, env: Env): boolean {
+  if (!env.CONTROL_TOKEN) return false;
+  const auth = request.headers.get("authorization") ?? "";
+  const bearer = auth.startsWith("Bearer ") ? auth.slice(7) : "";
+  const candidate = bearer || cookieToken(request);
+  return !!candidate && safeEqual(candidate, env.CONTROL_TOKEN);
+}
+
+const SET_COOKIE = (value: string, expire = false) =>
+  `${COOKIE}=${encodeURIComponent(value)}; Path=/; HttpOnly; Secure; SameSite=Strict${expire ? "; Max-Age=0" : ""}`;
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === "/" && request.method === "GET") {
+      return new Response(UI_HTML, { headers: { "content-type": "text/html; charset=utf-8" } });
+    }
+    if (url.pathname === "/usage" && request.method === "GET") {
       return new Response(USAGE, { headers: { "content-type": "text/plain" } });
     }
+    if (url.pathname === "/login" && request.method === "POST") {
+      let token = "";
+      try {
+        token = String(((await request.json()) as { token?: string }).token ?? "");
+      } catch {
+        token = "";
+      }
+      if (!env.CONTROL_TOKEN || !token || !safeEqual(token, env.CONTROL_TOKEN)) {
+        return json({ error: "invalid token" }, 401);
+      }
+      return new Response(JSON.stringify({ ok: true }) + "\n", {
+        headers: { "content-type": "application/json", "set-cookie": SET_COOKIE(token) },
+      });
+    }
+    if (url.pathname === "/logout" && request.method === "POST") {
+      return new Response(JSON.stringify({ ok: true }) + "\n", {
+        headers: { "content-type": "application/json", "set-cookie": SET_COOKIE("", true) },
+      });
+    }
 
-    const auth = request.headers.get("authorization") ?? "";
-    const token = auth.startsWith("Bearer ") ? auth.slice(7) : "";
-    if (!env.CONTROL_TOKEN || !token || !safeEqual(token, env.CONTROL_TOKEN)) {
+    if (!authorized(request, env)) {
       return json({ error: "unauthorized" }, 401);
+    }
+
+    const registry = env.RELAY_CC.getByName("-registry");
+    if (url.pathname === "/instances" && request.method === "GET") {
+      const names = await registry.registryList();
+      if (!names.includes("main")) names.unshift("main");
+      return json({ names });
+    }
+    if (url.pathname === "/forget" && request.method === "POST") {
+      const body = (await request.json().catch(() => ({}))) as { name?: string };
+      const name = String(body.name ?? "");
+      if (name && name !== "main") await registry.registryForget(name);
+      return json({ ok: true });
     }
 
     let body: Record<string, unknown> = {};
@@ -260,6 +618,7 @@ export default {
 
     try {
       if (request.method === "POST" && url.pathname === "/spawn") {
+        await registry.registryAdd(name);
         const result = await container.launch({
           repo: typeof body.repo === "string" ? body.repo : undefined,
           task: typeof body.task === "string" ? body.task : undefined,
