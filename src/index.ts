@@ -72,8 +72,12 @@ export class RelayCC extends Container<Env> {
   private buildEnvVars(opts: LaunchOpts): Record<string, string> {
     const vars: Record<string, string> = {
       JWT_SECRET: this.env.JWT_SECRET,
-      CLAUDE_CODE_OAUTH_TOKEN: this.env.CLAUDE_CODE_OAUTH_TOKEN,
     };
+    // Absent until the operator runs `claude setup-token` — the bash session
+    // and relay UI work without it; only the claude session needs it.
+    if (this.env.CLAUDE_CODE_OAUTH_TOKEN) {
+      vars.CLAUDE_CODE_OAUTH_TOKEN = this.env.CLAUDE_CODE_OAUTH_TOKEN;
+    }
     // The stable tunnel slug can only live in ONE container at a time —
     // only the instance named "main" gets it. Others provision fresh slugs
     // (announced via Discord/logs).
@@ -142,7 +146,7 @@ export class RelayCC extends Container<Env> {
     const state = await this.getState();
     const leaseUntil = (await this.ctx.storage.get<number>("leaseUntil")) ?? null;
     let sessions: RelaySession[] | null = null;
-    if (state.status === "running") {
+    if (state.status === "running" || state.status === "healthy") {
       sessions = await this.listSessions();
     }
     return {
