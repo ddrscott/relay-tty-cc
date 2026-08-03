@@ -2,7 +2,11 @@ FROM node:22-slim
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     git curl ca-certificates openssh-client procps ripgrep jq \
-  && rm -rf /var/lib/apt/lists/*
+    fd-find bat less tree \
+  && rm -rf /var/lib/apt/lists/* \
+  # Debian ships these under dodge-the-namespace names; restore the real ones.
+  && ln -s /usr/bin/fdfind /usr/local/bin/fd \
+  && ln -s /usr/bin/batcat /usr/local/bin/bat
 
 # relay-tty's postinstall downloads the linux-x64 Rust pty-host binary;
 # Claude Code is the agent this whole container exists to run.
