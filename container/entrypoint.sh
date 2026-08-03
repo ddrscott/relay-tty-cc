@@ -42,7 +42,7 @@ fi
 WORKDIR="$HOME/work"
 mkdir -p "$WORKDIR"
 if [ -n "${GIT_REPO:-}" ]; then
-  if git clone --depth 1 "$GIT_REPO" "$WORKDIR/repo"; then
+  if git clone "$GIT_REPO" "$WORKDIR/repo"; then
     WORKDIR="$WORKDIR/repo"
   else
     echo "[entrypoint] git clone failed — continuing with empty workspace" >&2
