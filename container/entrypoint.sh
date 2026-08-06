@@ -35,6 +35,8 @@ if [ -n "${GIT_TOKEN:-}" ]; then
   printf 'https://x-access-token:%s@github.com\n' "$GIT_TOKEN" > "$HOME/.git-credentials"
   chmod 600 "$HOME/.git-credentials"
   git config --global credential.helper store
+  # gh CLI authenticates with the same token.
+  export GH_TOKEN="$GIT_TOKEN"
 fi
 
 # Workspace: clone the target repo if given. Disk is ephemeral — work must
@@ -52,27 +54,35 @@ fi
 # Make the interactive Claude Code TUI start straight at a working prompt.
 # The env token alone authenticates headless (-p) runs, but the TUI's
 # first-run flow on a fresh $HOME walks theme -> login -> folder trust
-# regardless — so pre-seed everything /login and onboarding would write:
-# onboarding markers + workdir trust in ~/.claude.json, and the token
-# mirrored into ~/.claude/.credentials.json (the file the TUI checks).
-if [ ! -f "$HOME/.claude.json" ]; then
+# regardless — so pre-seed everything /login and onboarding would write.
+# MERGE rather than guard-on-existence: the native installer pre-creates
+# ~/.claude.json at image build time, so "file exists" proves nothing.
+# Theme is seeded in both files (moved to settings.json in 2.1.223).
+if command -v claude >/dev/null 2>&1; then
   CLAUDE_VERSION=$(claude --version 2>/dev/null | awk '{print $1}')
   WORKDIR="$WORKDIR" CLAUDE_VERSION="$CLAUDE_VERSION" node -e '
     const fs = require("fs");
     const { HOME, WORKDIR, CLAUDE_VERSION, CLAUDE_CODE_OAUTH_TOKEN } = process.env;
+    const readJson = (p) => { try { return JSON.parse(fs.readFileSync(p, "utf8")); } catch { return {}; } };
+    const base = readJson(HOME + "/.claude.json");
     fs.writeFileSync(HOME + "/.claude.json", JSON.stringify({
+      ...base,
       hasCompletedOnboarding: true,
       theme: "dark",
       lastOnboardingVersion: CLAUDE_VERSION || "2.0.0",
       projects: {
+        ...(base.projects || {}),
         [WORKDIR]: { hasTrustDialogAccepted: true, hasCompletedProjectOnboarding: true },
       },
     }) + "\n");
     fs.mkdirSync(HOME + "/.claude", { recursive: true });
-    // Suppresses the folder-trust + bypass-permissions warning dialogs,
-    // which would otherwise block unattended task-mode spawns (the bypass
-    // prompt defaults to "No, exit").
+    // skipDangerousModePermissionPrompt suppresses the folder-trust +
+    // bypass-permissions dialogs, which would otherwise block unattended
+    // task-mode spawns (the bypass prompt defaults to No/exit).
+    const settings = readJson(HOME + "/.claude/settings.json");
     fs.writeFileSync(HOME + "/.claude/settings.json", JSON.stringify({
+      ...settings,
+      theme: "dark",
       skipDangerousModePermissionPrompt: true,
     }) + "\n");
     if (CLAUDE_CODE_OAUTH_TOKEN) {
