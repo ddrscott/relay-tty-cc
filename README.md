@@ -121,6 +121,12 @@ npm run deploy     # needs local Docker running — builds + pushes the image
 
 ## Usage
 
+**Web UI:** open `https://relay-tty-cc.<your-subdomain>.workers.dev/` and log
+in with `CONTROL_TOKEN` — it's stored as an HttpOnly session cookie (log out
+to clear it). Spawn/stop/extend instances, see live sessions and lease
+timers, and grab a fresh tap-to-sign-in link for `main` anytime. The same
+routes remain scriptable via curl (`GET /usage` for the cheatsheet):
+
 ```bash
 export CC=https://relay-tty-cc.<your-subdomain>.workers.dev
 export TOKEN=<CONTROL_TOKEN>
