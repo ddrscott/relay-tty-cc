@@ -21,6 +21,8 @@ interface LaunchOpts {
   repo?: string;
   task?: string;
   leaseHours?: number;
+  // Worker origin, so the container can call /state for persistence.
+  origin?: string;
 }
 
 interface RelaySession {
@@ -88,6 +90,8 @@ export class RelayCC extends Container<Env> {
     if (this.env.DISCORD_WEBHOOK) vars.DISCORD_WEBHOOK = this.env.DISCORD_WEBHOOK;
     if (opts.repo) vars.GIT_REPO = opts.repo;
     if (opts.task) vars.CLAUDE_TASK = opts.task;
+    if (opts.origin) vars.CONTROL_ORIGIN = opts.origin;
+    vars.INSTANCE_NAME = this.ctx.id.name ?? "main";
     return vars;
   }
 
@@ -243,6 +247,41 @@ export class RelayCC extends Container<Env> {
     }
     console.log("activity check: no running sessions, stopping");
     await this.stop();
+  }
+}
+
+/**
+ * Verify an HS256 relay-tty JWT (the counterpart of mintRelayJwt). Lets the
+ * container authenticate to /state with the JWT_SECRET it already holds —
+ * no CONTROL_TOKEN inside the container.
+ */
+async function verifyRelayJwt(secret: string, token: string): Promise<boolean> {
+  const parts = token.split(".");
+  if (parts.length !== 3) return false;
+  const b64ToBytes = (s: string) =>
+    Uint8Array.from(
+      atob(s.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (s.length % 4)) % 4)),
+      (c) => c.charCodeAt(0),
+    );
+  try {
+    const key = await crypto.subtle.importKey(
+      "raw",
+      new TextEncoder().encode(secret),
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["verify"],
+    );
+    const ok = await crypto.subtle.verify(
+      "HMAC",
+      key,
+      b64ToBytes(parts[2]),
+      new TextEncoder().encode(`${parts[0]}.${parts[1]}`),
+    );
+    if (!ok) return false;
+    const payload = JSON.parse(new TextDecoder().decode(b64ToBytes(parts[1]))) as { exp?: number };
+    return typeof payload.exp === "number" && payload.exp > Date.now() / 1000;
+  } catch {
+    return false;
   }
 }
 
@@ -647,6 +686,33 @@ export default {
       });
     }
 
+    // /state — persisted ~/.claude tarballs. The container authenticates
+    // with a relay JWT (it holds JWT_SECRET, never CONTROL_TOKEN); the
+    // control token also works for manual inspection.
+    if (url.pathname === "/state") {
+      const auth = request.headers.get("authorization") ?? "";
+      const bearer = auth.startsWith("Bearer ") ? auth.slice(7) : "";
+      const ok = authorized(request, env) || (await verifyRelayJwt(env.JWT_SECRET, bearer));
+      if (!ok) return json({ error: "unauthorized" }, 401);
+      const stateName = url.searchParams.get("name") ?? "main";
+      if (!NAME_RE.test(stateName)) {
+        return json({ error: "name must match [a-z0-9][a-z0-9-]{0,31}" }, 400);
+      }
+      const key = `state/${stateName}.tgz`;
+      if (request.method === "GET") {
+        const obj = await env.STATE.get(key);
+        if (!obj) return json({ error: "no saved state" }, 404);
+        return new Response(obj.body, {
+          headers: { "content-type": "application/gzip" },
+        });
+      }
+      if (request.method === "PUT") {
+        await env.STATE.put(key, request.body);
+        return json({ ok: true });
+      }
+      return json({ error: "method not allowed" }, 405);
+    }
+
     if (!authorized(request, env)) {
       return json({ error: "unauthorized" }, 401);
     }
@@ -685,6 +751,7 @@ export default {
           repo: typeof body.repo === "string" ? body.repo : undefined,
           task: typeof body.task === "string" ? body.task : undefined,
           leaseHours: typeof body.leaseHours === "number" ? body.leaseHours : undefined,
+          origin: url.origin,
         });
         return json({ name, ...result });
       }

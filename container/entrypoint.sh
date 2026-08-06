@@ -20,6 +20,44 @@ unset ANTHROPIC_API_KEY
 CONFIG_DIR="$HOME/.config/relay-tty"
 mkdir -p "$CONFIG_DIR"
 
+# Short-lived relay JWT — used for the Worker /state calls and Discord
+# sign-in links. Same shape mintRelayJwt/verifyRelayJwt use in the Worker.
+mint_jwt() {
+  node -e '
+    const c = require("crypto");
+    const b = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
+    const h = b({ alg: "HS256", typ: "JWT" });
+    const now = Math.floor(Date.now() / 1000);
+    const p = b({ iss: "relay-tty", iat: now, exp: now + Number(process.argv[1] || 600) });
+    const s = c.createHmac("sha256", process.env.JWT_SECRET || "").update(h + "." + p).digest("base64url");
+    console.log(h + "." + p + "." + s);
+  ' "${1:-600}"
+}
+
+# Persistence: ~/.claude (session transcripts, todos, file history) and
+# ~/.claude.json round-trip through the Worker /state route into R2, so
+# `claude --continue` works across container restarts. Restore happens
+# before the config seed so the seed merges on top.
+STATE_URL="${CONTROL_ORIGIN:-}/state?name=${INSTANCE_NAME:-main}"
+if [ -n "${CONTROL_ORIGIN:-}" ]; then
+  if curl -sf "$STATE_URL" -H "Authorization: Bearer $(mint_jwt)" -o /tmp/claude-state.tgz; then
+    tar xzf /tmp/claude-state.tgz -C "$HOME" 2>/dev/null \
+      && echo "[entrypoint] restored ~/.claude state from R2"
+  else
+    echo "[entrypoint] no prior state in R2"
+  fi
+fi
+
+save_state() {
+  [ -n "${CONTROL_ORIGIN:-}" ] || return 0
+  tar czf /tmp/claude-state-save.tgz -C "$HOME" \
+    --exclude .claude/cache --exclude .claude/debug \
+    --exclude .claude/downloads --exclude .claude/backups \
+    .claude .claude.json 2>/dev/null || return 0
+  curl -sf -X PUT "$STATE_URL" -H "Authorization: Bearer $(mint_jwt)" \
+    --data-binary @/tmp/claude-state-save.tgz >/dev/null || true
+}
+
 # Restore the stable tunnel identity (slug survives container restarts).
 if [ -n "${RELAY_TUNNEL_JSON:-}" ]; then
   printf '%s' "$RELAY_TUNNEL_JSON" > "$CONFIG_DIR/tunnel.json"
@@ -114,7 +152,7 @@ fi
   else
     relay --detach claude --dangerously-skip-permissions
   fi
-  relay --detach bash
+  relay --detach zsh
 
   # Announce: tunnel URL + a tap-to-sign-in link (sets the session cookie).
   if [ -n "${DISCORD_WEBHOOK:-}" ]; then
@@ -141,5 +179,14 @@ fi
   fi
 ) &
 
+# Periodic state saves: first one a minute after boot, then every 5 min.
+( sleep 60; while :; do save_state; sleep 300; done ) &
+
 cd "$WORKDIR"
-exec relay server start --tunnel -p 7680
+# No exec — stay PID 1 so we can catch the stop signal and save one last
+# time before the disk evaporates.
+relay server start --tunnel -p 7680 &
+SERVER_PID=$!
+trap 'save_state; kill "$SERVER_PID" 2>/dev/null' TERM INT
+wait "$SERVER_PID"
+save_state

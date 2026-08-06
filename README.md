@@ -162,7 +162,7 @@ curl -X POST $CC/stop   -H "Authorization: Bearer $TOKEN" -d '{"name": "sideques
 ```
 
 Omit `task` for an interactive Claude session you drive entirely from the
-browser. Every instance also gets a detached `bash` session for poking around.
+browser. Every instance also gets a detached `zsh` session for poking around.
 
 Claude Code starts straight at a working prompt — the entrypoint seeds the
 onboarding markers, workspace trust, and a credential file derived from
@@ -185,12 +185,18 @@ Because a plain `bash` session always counts as `running`, the lease is what
 actually ends an idle interactive instance. Task-style runs end sooner: when
 claude exits, the next activity check finds nothing running and stops.
 
-## The disk is ephemeral
+## The disk is ephemeral — but Claude's memory isn't
 
-Everything in the container dies with it. Work must leave via `git push`
-before the lease ends — that's what `GIT_TOKEN` is for. There is no session
-resumption (`~/.claude` state is lost too). Treat instances as disposable:
-spawn, work, push, die.
+Code and files die with the container: work must leave via `git push`
+before the lease ends — that's what `GIT_TOKEN` is for.
+
+Claude Code's own state is the exception. `~/.claude` (session
+transcripts, todos, file history) and `~/.claude.json` round-trip through
+the Worker's `/state` route into R2: restored on boot, saved every five
+minutes and again on shutdown. Run `claude --continue` in a fresh
+instance and it picks up where the dead one left off. The container
+authenticates these calls with a relay JWT minted from `JWT_SECRET` — it
+never holds `CONTROL_TOKEN` or Cloudflare credentials.
 
 ## Security notes
 

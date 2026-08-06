@@ -19,6 +19,9 @@
   "durable_objects": {
     "bindings": [{ "name": "RELAY_CC", "class_name": "RelayCC" }]
   },
+  // Persisted ~/.claude state per instance — survives container restarts so
+  // `claude --continue` picks up prior sessions.
+  "r2_buckets": [{ "binding": "STATE", "bucket_name": "relay-tty-cc-state" }],
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RelayCC"] }],
   "observability": { "enabled": true }
 }
