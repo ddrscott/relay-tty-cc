@@ -284,105 +284,141 @@ const UI_HTML = `<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>relay-tty-cc</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
 <style>
-  :root {
-    --orange: #E85D00; --orange-hover: #D4722A;
-    --bg: #1A1A1A; --surface: #242424; --text: #E0E0E0; --muted: #888888;
-    --green: #4ADE80; --stop: #CC3333;
+  /* Early Macintosh (System 6) look: 1-bit black & white, Chicago type,
+     striped title bars, dithered desktop. ChicagoFLF is the public-domain
+     Chicago clone. */
+  @font-face {
+    font-family: "ChicagoFLF";
+    src: url("https://cdn.jsdelivr.net/npm/@sakun/system.css@0.1.11/fonts/ChicagoFLF.woff2") format("woff2");
+    font-display: swap;
   }
+  :root { --ink: #000; --paper: #fff; }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body {
-    background: var(--bg); color: var(--text);
-    font-family: Inter, system-ui, sans-serif; font-size: 15px;
-    max-width: 860px; margin: 0 auto; padding: 24px 16px 64px;
+    font-family: "ChicagoFLF", Chicago, Geneva, Verdana, sans-serif;
+    font-size: 14px; color: var(--ink); background: var(--paper);
+    background-image: repeating-conic-gradient(var(--ink) 0% 25%, var(--paper) 0% 50%);
+    background-size: 2px 2px;
+    min-height: 100vh; padding: 44px 12px 64px;
   }
-  code, .mono, input, button { font-family: "JetBrains Mono", monospace; }
-  header { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 28px; }
-  .wordmark { font-family: "JetBrains Mono", monospace; font-size: 20px; font-weight: 600; }
-  .wordmark .p { color: var(--orange); }
-  .cursor { color: var(--orange); animation: blink 1.1s step-end infinite; }
-  @keyframes blink { 50% { opacity: 0; } }
-  h2 { font-family: "JetBrains Mono", monospace; font-size: 14px; font-weight: 600;
-       letter-spacing: 0.04em; margin: 28px 0 12px; }
-  h2 .s { color: var(--orange); }
-  .box { border: 2px solid var(--orange); background: var(--bg); padding: 16px; }
-  .card { background: var(--surface); border: 1px solid #333; padding: 14px 16px; margin-bottom: 10px; }
+  .menubar {
+    position: fixed; top: 0; left: 0; right: 0; height: 22px;
+    background: var(--paper); border-bottom: 1px solid var(--ink);
+    display: flex; align-items: center; gap: 18px; padding: 0 12px; z-index: 10;
+  }
+  .menubar .spacer { flex: 1; }
+  #logout {
+    border: none; background: none; font: inherit; cursor: pointer; padding: 2px 8px;
+  }
+  #logout:active { background: var(--ink); color: var(--paper); }
+  .desk { max-width: 680px; margin: 0 auto; }
+  .window {
+    background: var(--paper); border: 1px solid var(--ink);
+    box-shadow: 2px 2px 0 0 var(--ink); margin-bottom: 24px;
+  }
+  .menubar, .titlebar, label, button, .state, .hint, .closebox {
+    user-select: none; -webkit-user-select: none;
+  }
+  .titlebar {
+    position: relative; height: 19px; border-bottom: 1px solid var(--ink);
+    display: flex; align-items: center; justify-content: center;
+    cursor: default; touch-action: none;
+  }
+  .titlebar::before {
+    content: ""; position: absolute; left: 2px; right: 2px; top: 3px; bottom: 3px;
+    background: repeating-linear-gradient(180deg, var(--ink) 0 1px, var(--paper) 1px 3px);
+  }
+  .titlebar .title { position: relative; background: var(--paper); padding: 0 10px; line-height: 19px; }
+  .titlebar .closebox {
+    position: absolute; left: 8px; top: 3px; width: 13px; height: 13px;
+    background: var(--paper); border: 1px solid var(--ink); z-index: 1;
+  }
+  .pane { padding: 14px 16px; }
+  .card { border: 1px solid var(--ink); padding: 10px 12px; margin-bottom: 12px; }
+  .card:last-child { margin-bottom: 0; }
   .row { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
-  .name { font-family: "JetBrains Mono", monospace; font-weight: 600; font-size: 16px; }
-  .name .d { color: var(--orange); }
-  .state { font-family: "JetBrains Mono", monospace; font-size: 12px; padding: 2px 8px; border: 1px solid; }
-  .state.up { color: var(--green); border-color: var(--green); }
-  .state.down { color: var(--muted); border-color: var(--muted); }
-  .state.wait { color: var(--orange); border-color: var(--orange); }
-  .meta { color: var(--muted); font-size: 13px; margin-top: 6px; font-family: "JetBrains Mono", monospace; }
-  .sessions { margin-top: 8px; font-family: "JetBrains Mono", monospace; font-size: 13px; }
-  .sessions .cmd::before { content: "$ "; color: var(--orange); }
-  a { color: var(--green); text-decoration: none; word-break: break-all; }
-  a:hover { text-decoration: underline; }
+  .name { font-size: 16px; }
+  .state { font-size: 12px; padding: 1px 8px; border: 1px solid var(--ink); }
+  .state.up { background: var(--ink); color: var(--paper); }
+  .state.down { color: var(--ink); }
+  .state.wait { border-style: dashed; }
+  .meta { font-size: 12px; margin-top: 6px; font-family: Monaco, Geneva, monospace; }
+  .sessions { margin-top: 8px; font-family: Monaco, monospace; font-size: 12px; }
+  .sessions .cmd::before { content: "\\25AA "; }
+  a { color: var(--ink); text-decoration: underline; word-break: break-all; }
   button {
-    background: none; border: 1px solid var(--muted); color: var(--text);
-    font-size: 13px; padding: 6px 14px; cursor: pointer;
+    font: inherit; font-size: 13px; background: var(--paper); color: var(--ink);
+    border: 1px solid var(--ink); border-radius: 7px; padding: 3px 16px; cursor: pointer;
   }
-  button:hover { border-color: var(--text); }
-  button.primary { border: 2px solid var(--orange); color: var(--orange); font-weight: 600; }
-  button.primary:hover { background: var(--orange); color: var(--bg); }
-  button.danger:hover { border-color: var(--stop); color: var(--stop); }
-  .actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+  button:active { background: var(--ink); color: var(--paper); }
+  button.primary { box-shadow: 0 0 0 2px var(--paper), 0 0 0 3.5px var(--ink); margin: 4px; }
+  .actions { display: flex; gap: 12px; margin-top: 10px; flex-wrap: wrap; }
   form.grid { display: grid; grid-template-columns: 110px 1fr; gap: 10px 12px; align-items: center; }
-  label { color: var(--muted); font-size: 13px; font-family: "JetBrains Mono", monospace; }
+  label { font-size: 12px; }
   input {
-    width: 100%; background: var(--bg); border: 1px solid #444; color: var(--text);
-    padding: 8px 10px; font-size: 14px;
+    width: 100%; background: var(--paper); border: 1px solid var(--ink); color: var(--ink);
+    padding: 5px 8px; font-size: 13px; font-family: Monaco, Geneva, monospace; border-radius: 0;
   }
-  input:focus { outline: none; border-color: var(--orange); }
-  .hint { color: var(--muted); font-size: 13px; margin-top: 10px; }
-  .err { color: var(--stop); font-family: "JetBrains Mono", monospace; font-size: 13px; margin-top: 10px; }
+  input:focus { outline: none; box-shadow: inset 0 0 0 1px var(--ink); }
+  .hint { font-size: 11px; margin-top: 12px; }
+  .err { font-size: 12px; margin-top: 10px; }
+  .err::before { content: "\\26A0 "; }
   .hidden { display: none; }
-  #toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
-    background: var(--surface); border: 2px solid var(--orange); padding: 10px 18px;
-    font-family: "JetBrains Mono", monospace; font-size: 13px; }
+  #toast {
+    position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+    background: var(--paper); border: 2px solid var(--ink);
+    box-shadow: 2px 2px 0 0 var(--ink); padding: 10px 18px; font-size: 13px;
+  }
 </style>
 </head>
 <body>
-<header>
-  <div class="wordmark"><span class="p">$</span> relay-tty-cc<span class="cursor">_</span></div>
-  <button id="logout" class="hidden">log out</button>
-</header>
+<div class="menubar">
+  <span>relay-tty-cc</span>
+  <span class="spacer"></span>
+  <button id="logout" class="hidden">Log Out</button>
+</div>
+<div class="desk">
 
 <div id="login" class="hidden">
-  <h2><span class="s">//</span> LOGIN</h2>
-  <div class="box">
-    <form id="login-form" class="grid">
-      <label for="token">control token</label>
-      <input id="token" type="password" autocomplete="off" autofocus>
-      <span></span>
-      <div><button type="submit" class="primary">authenticate</button></div>
-    </form>
-    <div class="err hidden" id="login-err">invalid token</div>
-    <div class="hint">Stored as a session cookie. Gone when the browser closes, or on log out.</div>
+  <div class="window">
+    <div class="titlebar"><span class="closebox"></span><span class="title">Sign In</span></div>
+    <div class="pane">
+      <form id="login-form" class="grid">
+        <label for="token">Control Token</label>
+        <input id="token" type="password" autocomplete="off" autofocus>
+        <span></span>
+        <div><button type="submit" class="primary">OK</button></div>
+      </form>
+      <div class="err hidden" id="login-err">The token was not recognized.</div>
+      <div class="hint">Stored as a session cookie. Gone when the browser closes, or on Log Out.</div>
+    </div>
   </div>
 </div>
 
 <div id="app" class="hidden">
-  <h2><span class="s">//</span> INSTANCES</h2>
-  <div id="instances"></div>
+  <div class="window">
+    <div class="titlebar"><span class="closebox"></span><span class="title">Instances</span></div>
+    <div class="pane" id="instances"></div>
+  </div>
 
-  <h2><span class="s">//</span> SPAWN</h2>
-  <div class="card">
-    <form id="spawn-form" class="grid">
-      <label for="s-name">name</label><input id="s-name" placeholder="main">
-      <label for="s-repo">repo</label><input id="s-repo" placeholder="https://github.com/you/project (optional)">
-      <label for="s-task">task</label><input id="s-task" placeholder="fix the failing tests (optional — omit for interactive)">
-      <label for="s-lease">lease hours</label><input id="s-lease" placeholder="8" inputmode="numeric">
-      <span></span>
-      <div><button type="submit" class="primary">spawn</button></div>
-    </form>
-    <div class="hint">Named instances other than <code>main</code> get a fresh URL, announced on Discord.</div>
+  <div class="window">
+    <div class="titlebar"><span class="closebox"></span><span class="title">Spawn</span></div>
+    <div class="pane">
+      <form id="spawn-form" class="grid">
+        <label for="s-name">Name</label><input id="s-name" placeholder="main">
+        <label for="s-repo">Repo</label><input id="s-repo" placeholder="https://github.com/you/project (optional)">
+        <label for="s-task">Task</label><input id="s-task" placeholder="fix the failing tests (optional — omit for interactive)">
+        <label for="s-lease">Lease Hours</label><input id="s-lease" placeholder="8" inputmode="numeric">
+        <span></span>
+        <div><button type="submit" class="primary">Spawn</button></div>
+      </form>
+      <div class="hint">Named instances other than main get a fresh URL, announced on Discord.</div>
+    </div>
   </div>
 </div>
 
+</div>
 <div id="toast" class="hidden"></div>
 
 <script>
@@ -429,7 +465,7 @@ const UI_HTML = `<!doctype html>
       ? "lease until " + new Date(st.leaseUntil).toLocaleString()
       : "no lease";
     var html = '<div class="card" data-name="' + esc(name) + '">';
-    html += '<div class="row"><span class="name"><span class="d">$</span> ' + esc(name) + "</span>";
+    html += '<div class="row"><span class="name">' + esc(name) + "</span>";
     html += '<span class="state ' + stateClass(st.state) + '">' + esc(st.state) + "</span></div>";
     html += '<div class="meta">' + esc(lease) + "</div>";
     if (st.url) {
@@ -449,11 +485,11 @@ const UI_HTML = `<!doctype html>
     }
     html += '<div class="actions">';
     if (st.state === "running" || st.state === "healthy") {
-      html += '<button data-act="extend">extend +8h</button>';
-      html += '<button data-act="stop" class="danger">stop</button>';
+      html += '<button data-act="extend">Extend +8h</button>';
+      html += '<button data-act="stop">Stop</button>';
     } else {
-      html += '<button data-act="respawn" class="primary">spawn</button>';
-      if (name !== "main") html += '<button data-act="forget" class="danger">forget</button>';
+      html += '<button data-act="respawn" class="primary">Spawn</button>';
+      if (name !== "main") html += '<button data-act="forget">Forget</button>';
     }
     html += "</div></div>";
     return html;
@@ -522,6 +558,32 @@ const UI_HTML = `<!doctype html>
     } else if (act === "forget") {
       api("/forget", { method: "POST", body: JSON.stringify({ name: name }) }).then(refresh);
     }
+  });
+
+  // Draggable windows via their title bars — System 6 manners: windows
+  // move, they do not resize, and they slide under the menu bar.
+  var topZ = 1;
+  document.querySelectorAll(".window").forEach(function (win) {
+    var bar = win.querySelector(".titlebar");
+    if (!bar) return;
+    var x = 0, y = 0;
+    bar.addEventListener("pointerdown", function (e) {
+      if (e.button) return;
+      win.style.position = "relative";
+      win.style.zIndex = String(++topZ);
+      var sx = e.clientX - x, sy = e.clientY - y;
+      function move(ev) {
+        x = ev.clientX - sx; y = ev.clientY - sy;
+        win.style.transform = "translate(" + x + "px," + y + "px)";
+      }
+      function up() {
+        document.removeEventListener("pointermove", move);
+        document.removeEventListener("pointerup", up);
+      }
+      document.addEventListener("pointermove", move);
+      document.addEventListener("pointerup", up);
+      e.preventDefault();
+    });
   });
 
   // Try the cookie first; the 401 handler flips to the login view.
