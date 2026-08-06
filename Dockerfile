@@ -2,7 +2,7 @@ FROM node:22-slim
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     git curl ca-certificates openssh-client procps ripgrep jq \
-    fd-find bat less tree vim sqlite3 zip unzip \
+    fd-find bat less tree vim sqlite3 zip unzip build-essential \
   && rm -rf /var/lib/apt/lists/* \
   # Debian ships these under dodge-the-namespace names; restore the real ones.
   && ln -s /usr/bin/fdfind /usr/local/bin/fd \
