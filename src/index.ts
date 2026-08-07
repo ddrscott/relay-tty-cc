@@ -403,7 +403,9 @@ const UI_HTML = `<!doctype html>
   .hint { font-size: 11px; margin-top: 12px; }
   .err { font-size: 12px; margin-top: 10px; }
   .err::before { content: "\\26A0 "; }
-  .hidden { display: none; }
+  /* !important so .hidden always beats later display rules (.modal's flex
+     is a single-class selector too, and source order would win). */
+  .hidden { display: none !important; }
   .modal {
     position: fixed; inset: 0; z-index: 20;
     display: flex; align-items: center; justify-content: center;
