@@ -404,6 +404,13 @@ const UI_HTML = `<!doctype html>
   .err { font-size: 12px; margin-top: 10px; }
   .err::before { content: "\\26A0 "; }
   .hidden { display: none; }
+  .modal {
+    position: fixed; inset: 0; z-index: 20;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .modal .window { max-width: 360px; margin: 0 16px; }
+  .modal .pane p { margin-bottom: 14px; }
+  .modal .actions { justify-content: flex-end; }
   #toast {
     position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
     background: var(--paper); border: 2px solid var(--ink);
@@ -458,6 +465,20 @@ const UI_HTML = `<!doctype html>
 </div>
 
 </div>
+
+<div id="modal" class="modal hidden">
+  <div class="window">
+    <div class="titlebar"><span class="closebox"></span><span class="title">Reset Memory</span></div>
+    <div class="pane">
+      <p id="modal-text"></p>
+      <div class="actions">
+        <button id="modal-erase">Erase</button>
+        <button id="modal-cancel" class="primary">Cancel</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <div id="toast" class="hidden"></div>
 
 <script>
@@ -528,6 +549,7 @@ const UI_HTML = `<!doctype html>
       html += '<button data-act="stop">Stop</button>';
     } else {
       html += '<button data-act="respawn" class="primary">Spawn</button>';
+      html += '<button data-act="reset">Reset Memory</button>';
       if (name !== "main") html += '<button data-act="forget">Forget</button>';
     }
     html += "</div></div>";
@@ -596,6 +618,29 @@ const UI_HTML = `<!doctype html>
       api("/spawn", { method: "POST", body: JSON.stringify({ name: name }) }).then(refresh);
     } else if (act === "forget") {
       api("/forget", { method: "POST", body: JSON.stringify({ name: name }) }).then(refresh);
+    } else if (act === "reset") {
+      resetTarget = name;
+      $("modal-text").textContent =
+        'Erase the saved Claude memory for “' + name + '”? ' +
+        "Session history will not survive the next spawn. This cannot be undone.";
+      $("modal").classList.remove("hidden");
+    }
+  });
+
+  var resetTarget = null;
+  function closeModal() { $("modal").classList.add("hidden"); resetTarget = null; }
+  $("modal-cancel").addEventListener("click", closeModal);
+  $("modal-erase").addEventListener("click", function () {
+    if (!resetTarget) return closeModal();
+    var name = resetTarget;
+    api("/state?name=" + encodeURIComponent(name), { method: "DELETE" }).then(function () {
+      toast("memory erased for " + name);
+      closeModal();
+    });
+  });
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" || e.key === "Enter") {
+      if (!$("modal").classList.contains("hidden")) { e.preventDefault(); closeModal(); }
     }
   });
 
@@ -708,6 +753,10 @@ export default {
       }
       if (request.method === "PUT") {
         await env.STATE.put(key, request.body);
+        return json({ ok: true });
+      }
+      if (request.method === "DELETE") {
+        await env.STATE.delete(key);
         return json({ ok: true });
       }
       return json({ error: "method not allowed" }, 405);
