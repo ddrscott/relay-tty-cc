@@ -26,3 +26,13 @@ JWT_SECRET="change-me"
 # OPTIONAL: Discord webhook — the container posts its URL + a tap-to-sign-in
 # link on boot (this is how you discover ad-hoc instance URLs).
 # DISCORD_WEBHOOK="https://discord.com/api/webhooks/..."
+
+# The two below are not Worker secrets. They live here so this file is the
+# single place local credentials are kept; the Worker never reads them.
+
+# Cloudflare API token used by CI (GitHub Actions secret of the same name).
+# Needs Workers Scripts:Edit, Containers:Edit, and Workers R2 Storage:Edit.
+# CLOUDFLARE_API_TOKEN="..."
+
+# Convenience for curl against the deployed Worker.
+# CC_URL="https://relay-tty-cc.<your-subdomain>.workers.dev"
