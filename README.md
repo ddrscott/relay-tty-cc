@@ -171,8 +171,11 @@ screen, folder-trust prompt) never appears.
 
 ## Lifecycle & cost model
 
-Awake time is the entire bill (`standard-1` ≈ a few cents/hour), so the
-container dies on its own — two conditions, both must hold to stay up:
+Awake time is the entire bill — about 4¢/hour idle on `standard-1`, 7¢ under
+load, and free until the month's 25 GiB-hours of included memory run out
+(6.25 hours at this instance size). [PRICING.md](PRICING.md) has the rates and
+worked examples. So the container dies on its own — two conditions, both must
+hold to stay up:
 
 1. **Lease** — 8h by default (`leaseHours` on spawn, `/extend` to renew,
    48h max). Hard ceiling; an abandoned interactive shell can't run forever.
